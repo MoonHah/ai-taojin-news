@@ -1,4 +1,7 @@
-from sqlalchemy import func, select
+from typing import cast
+
+from sqlalchemy import func, select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 from models.news import Category, News
 
@@ -21,3 +24,47 @@ async def get_news_count(db: AsyncSession, category_id: int):
     stmt = select(func.count(News.id)).where(News.category_id == category_id)
     result = await db.execute(stmt)
     return result.scalar_one()      # 只能有一个结果，否则报错
+
+
+async def get_news_detail(db: AsyncSession, news_id: int):
+    """获取某条新闻的具体内容"""
+    stmt = select(News).where(News.id == news_id)
+    result = await db.execute(stmt)
+    return result.scalar_one_or_none()     # 只有一个结果/None返回 
+
+
+
+async def increase_news_views(db: AsyncSession, news_id: int):
+    """被阅读的新闻浏览量加一"""
+    stmt = update(News).where(News.id == news_id).values(views=News.views + 1)
+    result = await db.execute(stmt)
+    await db.commit()
+
+    # ! 更新数据库 -> 检查数据库是否真的命中了数据 -> True/False
+    #return result.rowcount > 0
+    return cast(CursorResult, result).rowcount > 0
+        
+
+async def get_related_news(db: AsyncSession, news_id: int, category_id: int, limit: int = 5):
+    """获取相关的新闻"""
+    stmt = select(News).where(
+        News.category_id == category_id,
+        News.id != news_id
+    ).order_by(
+        News.views.desc(),      # .desc() 从默认升序改成降序
+        News.publish_time.desc()
+    ).limit(limit)
+    result = await db.execute(stmt)
+    #return result.scalars().all() -> 能提取但是返回的信息冗长
+    related_news = result.scalars().all()
+    # 列表推导式子 -> 推导出新闻的核心数据, 然后再 return (没有时间...)
+    return [{
+        "id": news_detail.id,
+        "title": news_detail.title,
+        "content": news_detail.content,
+        "image": news_detail.image,
+        "author": news_detail.author,
+        "publishTime": news_detail.publish_time,
+        "categoryId": news_detail.category_id,
+        "view": news_detail.views
+        } for news_detail in related_news]
